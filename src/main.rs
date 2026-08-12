@@ -25,8 +25,168 @@ use crate::data::galaxy::Galaxy;
 use crate::data::rule::Rule;
 use crate::transform_rules::transform_rules;
 
+fn bench() {
+    use std::time::Instant;
+    let game = GameDesc {
+        star_count: 64,
+        resource_multiplier: 1.0,
+        hive_initial_colonize: 1.0,
+        hive_max_density: 1.0,
+        use_actual_veins: false,
+    };
+    let game_actual = GameDesc {
+        use_actual_veins: true,
+        ..game
+    };
+
+    let scenarios: Vec<(&str, GameDesc, Rules, i32)> = vec![
+        (
+            "cheap: luminosity>=4 (stars only)",
+            game,
+            Rules::Luminosity(rules::luminosity::RuleLuminosity {
+                condition: data::rule::Condition::Gte(4.0),
+            }),
+            200_000,
+        ),
+        (
+            "mid: planet_count>=6 (lazy planets)",
+            game,
+            Rules::PlanetCount(rules::planet_count::RulePlanetCount {
+                exclude_giant: false,
+                condition: data::rule::Condition::Gte(6.0),
+            }),
+            50_000,
+        ),
+        (
+            "veins-est: avg iron >= 10M (estimated)",
+            game,
+            Rules::AverageVeinAmount(rules::average_vein_amount::RuleAverageVeinAmount {
+                use_actual: false,
+                condition: data::rule::Condition::Gte(10_000_000.0),
+                vein: data::enums::VeinType::Iron,
+            }),
+            20_000,
+        ),
+        (
+            "veins-actual: avg iron >= 10M (actual)",
+            game_actual,
+            Rules::AverageVeinAmount(rules::average_vein_amount::RuleAverageVeinAmount {
+                use_actual: true,
+                condition: data::rule::Condition::Gte(10_000_000.0),
+                vein: data::enums::VeinType::Iron,
+            }),
+            2_000,
+        ),
+    ];
+
+    let filter = std::env::args().nth(2).unwrap_or_default();
+    for (name, g, rule, n) in scenarios {
+        if !filter.is_empty() && !name.starts_with(&filter) {
+            continue;
+        }
+        let rule = transform_rules(rule);
+        let n = std::env::var("BENCH_N")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(n);
+        let start = Instant::now();
+        let mut hits = 0_u64;
+        for seed in 0..n {
+            let star_indexes = find_stars(seed, &g, &rule);
+            if star_indexes != 0 {
+                hits += 1;
+            }
+        }
+        let elapsed = start.elapsed();
+        let per_seed = elapsed.as_secs_f64() / (n as f64);
+        println!(
+            "{:<42} {:>8} seeds in {:>7.2?}s = {:>9.1} seeds/s ({:.1} us/seed), {} hit",
+            name,
+            n,
+            elapsed.as_secs_f64(),
+            (n as f64) / elapsed.as_secs_f64(),
+            per_seed * 1e6,
+            hits
+        );
+    }
+
+    // full galaxy generation (viewer path)
+    if !filter.is_empty() {
+        return;
+    }
+    let start = std::time::Instant::now();
+    let n = 5_000;
+    for seed in 0..n {
+        let habitable_count = Cell::new(0_i32);
+        let galaxy = create_galaxy(seed, &game, &habitable_count);
+        std::hint::black_box(&galaxy);
+    }
+    let elapsed = start.elapsed();
+    println!(
+        "{:<42} {:>8} seeds in {:>7.2?}s = {:>9.1} seeds/s ({:.1} us/seed)",
+        "create_galaxy full (names, no veins)",
+        n,
+        elapsed.as_secs_f64(),
+        (n as f64) / elapsed.as_secs_f64(),
+        elapsed.as_secs_f64() / (n as f64) * 1e6
+    );
+}
+
+fn pose_histogram() {
+    use rayon::prelude::*;
+    let n: i32 = std::env::var("BENCH_N")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(1_000_000);
+    for star_count in [32_usize, 64] {
+        let start = std::time::Instant::now();
+        let hist = (0..n)
+            .into_par_iter()
+            .fold(
+                || vec![0_u64; 70],
+                |mut acc, seed| {
+                    let len = worldgen::galaxy_gen::probe_pose_len(seed, star_count);
+                    acc[len.min(69)] += 1;
+                    acc
+                },
+            )
+            .reduce(
+                || vec![0_u64; 70],
+                |mut a, b| {
+                    for (x, y) in a.iter_mut().zip(b) {
+                        *x += y;
+                    }
+                    a
+                },
+            );
+        let short: u64 = hist[..star_count].iter().sum();
+        println!(
+            "star_count={}: {} of {} seeds SHORT (<{}), {:.4}%  [{:.1}s]",
+            star_count,
+            short,
+            n,
+            star_count,
+            (short as f64) * 100.0 / (n as f64),
+            start.elapsed().as_secs_f64()
+        );
+        for (len, count) in hist.iter().enumerate() {
+            if *count > 0 {
+                println!("  len {:>2}: {}", len, count);
+            }
+        }
+    }
+}
+
 #[tokio::main(flavor = "multi_thread")]
 async fn main() -> Result<(), std::io::Error> {
+    if std::env::args().any(|a| a == "bench") {
+        bench();
+        return Ok(());
+    }
+    if std::env::args().any(|a| a == "posehist") {
+        pose_histogram();
+        return Ok(());
+    }
     println!("Starting...");
     let listener = TcpListener::bind("127.0.0.1:62879").await?;
     println!("Started.");
