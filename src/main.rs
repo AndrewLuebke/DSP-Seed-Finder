@@ -182,6 +182,68 @@ fn pose_histogram() {
     }
 }
 
+fn vein_stats() {
+    use crate::data::planet_raw_data::{
+        MAX_DISTINCT_EVALS, RAWDATA_COUNT, TOTAL_DISTINCT_EVALS, TOTAL_QUERY_CALLS,
+    };
+    use std::sync::atomic::Ordering;
+    let n: i32 = std::env::var("BENCH_N")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(20);
+    let game = GameDesc {
+        star_count: 64,
+        resource_multiplier: 1.0,
+        hive_initial_colonize: 1.0,
+        hive_max_density: 1.0,
+        use_actual_veins: true,
+    };
+    for seed in 0..n {
+        let habitable_count = Cell::new(0_i32);
+        let galaxy = create_galaxy(seed, &game, &habitable_count);
+        for sp in galaxy.stars.iter() {
+            for planet in sp.get_planets() {
+                std::hint::black_box(planet.get_actual_veins());
+            }
+        }
+    }
+    let start = std::time::Instant::now();
+    {
+        let habitable_count = Cell::new(0_i32);
+        let galaxy = create_galaxy(777, &game, &habitable_count);
+        for sp in galaxy.stars.iter() {
+            for planet in sp.get_planets() {
+                std::hint::black_box(planet.get_actual_veins());
+            }
+        }
+    }
+    let one_galaxy = start.elapsed().as_secs_f64();
+
+    let planets = RAWDATA_COUNT.load(Ordering::Relaxed);
+    let distinct = TOTAL_DISTINCT_EVALS.load(Ordering::Relaxed);
+    let queries = TOTAL_QUERY_CALLS.load(Ordering::Relaxed);
+    println!(
+        "single-galaxy wall: {:.1} ms ({:.3} ms/planet at ~210 planets)",
+        one_galaxy * 1e3,
+        one_galaxy * 1e3 / 210.0
+    );
+    println!(
+        "{} galaxies, {} PlanetRawData instances\n\
+         query_height calls: {} total ({:.0}/planet)\n\
+         distinct vertex evals: {} total, {:.0}/planet avg, {} max\n\
+         grid coverage: {:.1}% avg, {:.1}% max (of 161604)",
+        n,
+        planets,
+        queries,
+        (queries as f64) / (planets as f64),
+        distinct,
+        (distinct as f64) / (planets as f64),
+        MAX_DISTINCT_EVALS.load(Ordering::Relaxed),
+        (distinct as f64) / (planets as f64) / 161604.0 * 100.0,
+        (MAX_DISTINCT_EVALS.load(Ordering::Relaxed) as f64) / 161604.0 * 100.0
+    );
+}
+
 #[tokio::main(flavor = "multi_thread")]
 async fn main() -> Result<(), std::io::Error> {
     let argv: Vec<String> = std::env::args().collect();
@@ -198,6 +260,10 @@ async fn main() -> Result<(), std::io::Error> {
     }
     if std::env::args().any(|a| a == "posehist") {
         pose_histogram();
+        return Ok(());
+    }
+    if std::env::args().any(|a| a == "veinstats") {
+        vein_stats();
         return Ok(());
     }
     println!("Starting...");

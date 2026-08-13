@@ -6,11 +6,30 @@ use crate::data::planet_grid::{
 
 use super::vector_f3::VectorF3;
 use std::f64::consts::PI;
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+
+// Spike instrumentation: aggregate height-cache statistics across all
+// PlanetRawData lifetimes, harvested by the `veinstats` probe mode.
+pub static TOTAL_DISTINCT_EVALS: AtomicU64 = AtomicU64::new(0);
+pub static TOTAL_QUERY_CALLS: AtomicU64 = AtomicU64::new(0);
+pub static RAWDATA_COUNT: AtomicU64 = AtomicU64::new(0);
+pub static MAX_DISTINCT_EVALS: AtomicU32 = AtomicU32::new(0);
+
+impl Drop for PlanetRawData {
+    fn drop(&mut self) {
+        TOTAL_DISTINCT_EVALS.fetch_add(self.distinct_evals as u64, Ordering::Relaxed);
+        TOTAL_QUERY_CALLS.fetch_add(self.query_calls as u64, Ordering::Relaxed);
+        RAWDATA_COUNT.fetch_add(1, Ordering::Relaxed);
+        MAX_DISTINCT_EVALS.fetch_max(self.distinct_evals, Ordering::Relaxed);
+    }
+}
 
 pub struct PlanetRawData {
     grid: &'static PlanetGrid,
     algo: Box<dyn PlanetAlgorithm>,
     cache: Vec<f32>,
+    pub distinct_evals: u32,
+    pub query_calls: u32,
 }
 
 impl PlanetRawData {
@@ -19,6 +38,8 @@ impl PlanetRawData {
             grid: get_planet_grid(),
             algo: create_and_prepare_algo(planet),
             cache: vec![f32::NAN; DATA_LENGTH],
+            distinct_evals: 0,
+            query_calls: 0,
         }
     }
 
@@ -26,6 +47,7 @@ impl PlanetRawData {
     fn get_height(&mut self, index: usize) -> f32 {
         let val = self.cache[index];
         if val.is_nan() {
+            self.distinct_evals += 1;
             let h = (self.algo.get_height(index) * 100.0) as u16 as f32;
             self.cache[index] = h;
             h
@@ -35,6 +57,7 @@ impl PlanetRawData {
     }
 
     pub fn query_height_normalized(&mut self, vpos_normalized: &VectorF3) -> f32 {
+        self.query_calls += 1;
         let index1 = self.grid.index_map[position_hash(vpos_normalized, 0)];
 
         let num1: f64 = (PI / (PRECISION as f64 * 2.0)) * 1.2_f64;
