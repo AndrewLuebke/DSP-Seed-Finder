@@ -2,6 +2,7 @@
 
 mod cli;
 mod data;
+mod dump;
 mod rules;
 mod tests;
 mod transform_rules;
@@ -188,6 +189,13 @@ async fn main() -> Result<(), std::io::Error> {
     if argv.get(1).map(String::as_str) == Some("search") {
         if let Err(message) = cli::run(&argv[2..]) {
             eprintln!("Error: {}\n\n{}", message, cli::USAGE);
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
+    if argv.get(1).map(String::as_str) == Some("dump") {
+        if let Err(message) = dump::run(&argv[2..]) {
+            eprintln!("Error: {}\n\n{}", message, dump::USAGE);
             std::process::exit(1);
         }
         return Ok(());

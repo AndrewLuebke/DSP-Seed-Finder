@@ -243,6 +243,20 @@ pub fn create_galaxy<'a>(
     Galaxy { seed, stars }
 }
 
+/// create_galaxy without name generation (names are regenerable from the
+/// seed); used by the database dump where they would only cost space.
+pub fn create_galaxy_unnamed<'a>(
+    seed: i32,
+    game_desc: &'a GameDesc,
+    habitable_count: &'a Cell<i32>,
+) -> Galaxy<'a> {
+    let stars = generate_stars(seed, game_desc, habitable_count);
+    for sp in stars.iter() {
+        sp.load_planets();
+    }
+    Galaxy { seed, stars }
+}
+
 /// Evaluates a position-free rule on a positionless galaxy. Only meaningful
 /// when `rule.needs_walk()` is false; public for the equivalence test.
 pub fn find_stars_positionless(
