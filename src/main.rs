@@ -1,5 +1,6 @@
 #![cfg(not(target_arch = "wasm32"))]
 
+mod cli;
 mod data;
 mod rules;
 mod tests;
@@ -27,6 +28,14 @@ use crate::transform_rules::transform_rules;
 
 #[tokio::main(flavor = "multi_thread")]
 async fn main() -> Result<(), std::io::Error> {
+    let argv: Vec<String> = std::env::args().collect();
+    if argv.get(1).map(String::as_str) == Some("search") {
+        if let Err(message) = cli::run(&argv[2..]) {
+            eprintln!("Error: {}\n\n{}", message, cli::USAGE);
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
     println!("Starting...");
     let listener = TcpListener::bind("127.0.0.1:62879").await?;
     println!("Started.");
