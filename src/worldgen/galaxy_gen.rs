@@ -220,6 +220,11 @@ fn generate_stars_impl<'a>(
     stars
 }
 
+pub fn probe_pose_len(seed: i32, star_count: usize) -> usize {
+    let mut rand = DspRandom::new(seed);
+    generate_temp_poses(rand.next_seed(), star_count).len()
+}
+
 pub fn create_galaxy<'a>(
     seed: i32,
     game_desc: &'a GameDesc,
