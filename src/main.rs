@@ -139,7 +139,11 @@ fn pose_histogram() {
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(1_000_000);
-    for star_count in [32_usize, 64] {
+    let star_counts: Vec<usize> = std::env::var("STAR_COUNTS")
+        .ok()
+        .map(|v| v.split(',').filter_map(|s| s.parse().ok()).collect())
+        .unwrap_or_else(|| vec![32, 64]);
+    for star_count in star_counts {
         let start = std::time::Instant::now();
         let hist = (0..n)
             .into_par_iter()
